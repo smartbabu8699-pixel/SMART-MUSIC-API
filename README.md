@@ -29,12 +29,12 @@ Private owner dashboard and API-key service for compatible Telegram music bots.
 - `DATABASE_PATH`: `/app/data/keys.db`.
 - `YOUTUBE_API_KEY`: YouTube Data API v3 key for metadata search.
 
-### Authorized media provider
-The API does not independently extract or bypass YouTube streams. To enable the bot's binary `/download` route, configure:
-- `AUTHORIZED_MEDIA_PROVIDER_URL`: exact endpoint URL of a provider you are authorized to use. It must accept GET parameters `url` and `type` (`audio` or `video`) and return media bytes.
-- `AUTHORIZED_MEDIA_PROVIDER_KEY`: optional credential forwarded as `X-API-Key`.
+### Self-hosted media download
 
-If the provider URL is blank, `/download` returns HTTP 503 with a clear configuration message rather than 404. The API never fetches arbitrary client-supplied host URLs.
+The API includes its own `yt-dlp` downloader for YouTube URLs, so a third-party media-provider URL is not required. The endpoint is intended only for media you own or are authorized to download. It accepts HTTPS YouTube URLs and returns an audio MP3 or video file (up to 720p where available). FFmpeg is installed by the Dockerfile.
+
+An optional `AUTHORIZED_MEDIA_PROVIDER_URL` and `AUTHORIZED_MEDIA_PROVIDER_KEY` can still be configured if you have a provider you are authorized to use; when configured, that provider is used instead of the built-in downloader.
+
 
 ## Endpoints
 - `GET /`: public homepage.
@@ -42,7 +42,7 @@ If the provider URL is blank, `/download` returns HTTP 503 with a clear configur
 - `GET /api/v1/health`: API health.
 - `GET /api/v1/key/check`: validate a key using `X-API-Key`.
 - `GET /api/v1/search?q=artist&type=all&limit=10`: YouTube metadata search; requires `X-API-Key`.
-- `GET /download?url=VIDEO_ID&type=video&api_key=SMART_...`: media bytes from configured authorized provider; requires a generated key.
+- `GET /download?url=https://www.youtube.com/watch?v=...&type=audio|video&api_key=SMART_...`: self-hosted yt-dlp download; requires a generated key.
 - `GET /docs`: interactive API docs.
 
 ## Bot Railway variables
