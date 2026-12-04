@@ -182,7 +182,7 @@ def download_media(
             "key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"
         }]})
     else:
-        options.update({"format": "best[ext=mp4]/best", "merge_output_format": "mp4"})
+        options.update({"format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best", "merge_output_format": "mp4"})
 
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
@@ -208,5 +208,5 @@ def download_media(
         raise
     except Exception as exc:
         __import__("shutil").rmtree(temp_dir, ignore_errors=True)
-        raise HTTPException(status_code=502, detail=f"Media provider failed: {type(exc).__name__}: {str(exc)[:240]}")
+        raise HTTPException(status_code=502, detail=f"Media provider failed: {exc.__class__.__name__}: {str(exc)[:240]}")
 
