@@ -182,7 +182,14 @@ def download_media(
             "key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"
         }]})
     else:
-        options.update({"format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best", "merge_output_format": "mp4"})
+        options.update({
+            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "merge_output_format": "mp4",
+            "postprocessors": [{
+                "key": "FFmpegVideoConvertor",
+                "preferedformat": "mp4"
+            }]
+        })
 
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
@@ -192,7 +199,7 @@ def download_media(
                 file_path = file_path.with_suffix(".mp3")
             elif not file_path.exists():
                 candidates = list(Path(temp_dir).glob("*"))
-                media = [p for p in candidates if p.is_file() and p.suffix.lower() in {".mp4", ".mkv", ".webm"}]
+                media = [p for p in candidates if p.is_file() and p.suffix.lower() == ".mp4"]
                 if media:
                     file_path = media[0]
             if not file_path.exists() or file_path.stat().st_size < 1024:
