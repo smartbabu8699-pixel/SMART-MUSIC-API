@@ -2,6 +2,7 @@ import glob
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -257,7 +258,12 @@ def download_media(
     """Download media the caller owns or is authorized to download from YouTube."""
     require_api_key(x_api_key or api_key)
 
-    parsed = urlparse(url.strip())
+    # Bot integrations may send either a full YouTube URL or an 11-character video ID.
+    media_url = url.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", media_url):
+        media_url = "https://www.youtube.com/watch?v=" + media_url
+
+    parsed = urlparse(media_url)
     host = (parsed.hostname or "").lower()
     allowed_hosts = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
     if parsed.scheme != "https" or not (host in allowed_hosts or host.endswith(".youtube.com")):
@@ -274,7 +280,7 @@ def download_media(
             with httpx.Client(timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=True) as client:
                 response = client.get(
                     AUTHORIZED_MEDIA_PROVIDER_URL,
-                    params={"url": url, "type": type},
+                    params={"url": media_url, "type": type},
                     headers=provider_headers,
                 )
                 response.raise_for_status()
@@ -327,7 +333,7 @@ def download_media(
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([url])
+            ydl.download([media_url])
         files = [p for p in glob.glob(os.path.join(temp_dir, "*"))
                  if os.path.isfile(p) and not p.endswith((".part", ".ytdl"))]
         if not files:
