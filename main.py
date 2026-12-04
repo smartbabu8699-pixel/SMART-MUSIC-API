@@ -1,15 +1,21 @@
+import glob
 import hashlib
 import hmac
 import os
 import secrets
+import shutil
 import sqlite3
+import tempfile
 from datetime import datetime, timezone
 from html import escape
 from typing import Optional
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
+from starlette.background import BackgroundTask
+from urllib.parse import urlparse
+import yt_dlp
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 APP_NAME = "SMART MUSIC API"
@@ -242,63 +248,104 @@ def railway_health():
     return {"ok": True}
 
 @app.get("/download")
-async def download_media(
+def download_media(
     url: str = Query(..., min_length=3, max_length=2048),
     type: str = Query("video", pattern="^(audio|video)$"),
     api_key: Optional[str] = Query(default=None),
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
 ):
-    """Proxy media bytes from the owner's configured authorized provider."""
-    key_prefix = require_api_key(x_api_key or api_key)
-    if not AUTHORIZED_MEDIA_PROVIDER_URL:
-        raise HTTPException(status_code=503, detail="Authorized media provider is not configured. Set AUTHORIZED_MEDIA_PROVIDER_URL in Railway variables.")
+    """Download media the caller owns or is authorized to download from YouTube."""
+    require_api_key(x_api_key or api_key)
 
-    provider_headers = {}
-    if AUTHORIZED_MEDIA_PROVIDER_KEY:
-        provider_headers["X-API-Key"] = AUTHORIZED_MEDIA_PROVIDER_KEY
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    allowed_hosts = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
+    if parsed.scheme != "https" or not (host in allowed_hosts or host.endswith(".youtube.com")):
+        raise HTTPException(status_code=400, detail="Only HTTPS YouTube URLs are supported.")
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=True)
+    # If an owner-configured provider exists, continue using it. Otherwise use
+    # the API service's own yt-dlp installation for permitted downloads.
+    if AUTHORIZED_MEDIA_PROVIDER_URL:
+        import httpx
+        provider_headers = {}
+        if AUTHORIZED_MEDIA_PROVIDER_KEY:
+            provider_headers["X-API-Key"] = AUTHORIZED_MEDIA_PROVIDER_KEY
+        try:
+            with httpx.Client(timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=True) as client:
+                response = client.get(
+                    AUTHORIZED_MEDIA_PROVIDER_URL,
+                    params={"url": url, "type": type},
+                    headers=provider_headers,
+                )
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "application/octet-stream")
+                if "json" in content_type or "text/html" in content_type:
+                    raise HTTPException(status_code=502, detail="Configured provider did not return media.")
+                suffix = ".mp3" if type == "audio" else ".mp4"
+                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+                try:
+                    tmp.write(response.content)
+                    tmp.close()
+                    return FileResponse(tmp.name, media_type=content_type,
+                                        filename=os.path.basename(tmp.name),
+                                        background=BackgroundTask(os.unlink, tmp.name))
+                except Exception:
+                    tmp.close()
+                    if os.path.exists(tmp.name):
+                        os.unlink(tmp.name)
+                    raise
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Configured media provider failed: {type(exc).__name__}")
+
+    temp_dir = tempfile.mkdtemp(prefix="smart-music-")
+    output_template = os.path.join(temp_dir, "%(title).120s-%(id)s.%(ext)s")
+    ydl_opts = {
+        "outtmpl": output_template,
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": 30,
+        "retries": 2,
+        "fragment_retries": 2,
+    }
+    if type == "audio":
+        ydl_opts.update({
+            "format": "bestaudio/best",
+            "postprocessors": [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }],
+        })
+    else:
+        ydl_opts.update({
+            "format": "best[height<=720][ext=mp4]/best[height<=720]/best",
+            "merge_output_format": "mp4",
+        })
+
     try:
-        request = client.build_request(
-            "GET", AUTHORIZED_MEDIA_PROVIDER_URL,
-            params={"url": url, "type": type},
-            headers=provider_headers,
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([url])
+        files = [p for p in glob.glob(os.path.join(temp_dir, "*"))
+                 if os.path.isfile(p) and not p.endswith((".part", ".ytdl"))]
+        if not files:
+            raise HTTPException(status_code=502, detail="Downloader finished but no media file was created.")
+        file_path = max(files, key=os.path.getsize)
+        media_type = "audio/mpeg" if type == "audio" else "video/mp4"
+        return FileResponse(
+            file_path,
+            media_type=media_type,
+            filename=os.path.basename(file_path),
+            background=BackgroundTask(shutil.rmtree, temp_dir, ignore_errors=True),
         )
-        upstream = await client.send(request, stream=True)
-        if upstream.status_code != 200:
-            detail = (await upstream.aread())[:300].decode("utf-8", errors="replace")
-            status = upstream.status_code
-            await upstream.aclose()
-            await client.aclose()
-            raise HTTPException(status_code=502, detail=f"Media provider returned HTTP {status}: {detail}")
-
-        content_type = (upstream.headers.get("content-type") or "application/octet-stream").lower()
-        if any(kind in content_type for kind in ("application/json", "text/", "text/html")):
-            detail = (await upstream.aread())[:300].decode("utf-8", errors="replace")
-            await upstream.aclose()
-            await client.aclose()
-            raise HTTPException(status_code=502, detail=f"Media provider did not return media bytes: {detail}")
-
-        response_headers = {"X-API-Key-Prefix": key_prefix}
-        if upstream.headers.get("content-length"):
-            response_headers["Content-Length"] = upstream.headers["content-length"]
-        if upstream.headers.get("content-disposition"):
-            response_headers["Content-Disposition"] = upstream.headers["content-disposition"]
-
-        async def stream_provider_response():
-            try:
-                async for chunk in upstream.aiter_bytes(chunk_size=65536):
-                    yield chunk
-            finally:
-                await upstream.aclose()
-                await client.aclose()
-
-        return StreamingResponse(stream_provider_response(), media_type=content_type, headers=response_headers)
     except HTTPException:
+        shutil.rmtree(temp_dir, ignore_errors=True)
         raise
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        raise HTTPException(status_code=502, detail=f"Media provider connection failed: {type(exc).__name__}")
-    except Exception:
-        await client.aclose()
-        raise
+    except yt_dlp.utils.DownloadError:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(status_code=502, detail="YouTube could not provide this media. It may be unavailable or restricted.")
+    except Exception as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(status_code=502, detail=f"Media download failed: {type(exc).__name__}")
