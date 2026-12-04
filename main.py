@@ -9,7 +9,7 @@ from typing import Optional
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 APP_NAME = "SMART MUSIC API"
@@ -22,6 +22,8 @@ SUPPORT_GROUP = os.getenv("SUPPORT_GROUP", "https://t.me/SMART_MUSIC_SUPPORT")
 GROUP_LINK = os.getenv("GROUP_LINK", "https://t.me/GIRLS_BOYS_DP_STYLISH")
 CHANNEL_LINK = os.getenv("CHANNEL_LINK", "https://t.me/SMART_OPll")
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "")
+AUTHORIZED_MEDIA_PROVIDER_URL = os.getenv("AUTHORIZED_MEDIA_PROVIDER_URL", "").strip()
+AUTHORIZED_MEDIA_PROVIDER_KEY = os.getenv("AUTHORIZED_MEDIA_PROVIDER_KEY", "").strip()
 API_PREFIX = "/api/v1"
 
 app = FastAPI(title=APP_NAME, version="1.1.0", description="Owner-managed API keys and music/video search.")
@@ -238,3 +240,65 @@ def check_key(key_prefix: str = Depends(require_api_key)):
 @app.get("/health")
 def railway_health():
     return {"ok": True}
+
+@app.get("/download")
+async def download_media(
+    url: str = Query(..., min_length=3, max_length=2048),
+    type: str = Query("video", pattern="^(audio|video)$"),
+    api_key: Optional[str] = Query(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
+    """Proxy media bytes from the owner's configured authorized provider."""
+    key_prefix = require_api_key(x_api_key or api_key)
+    if not AUTHORIZED_MEDIA_PROVIDER_URL:
+        raise HTTPException(status_code=503, detail="Authorized media provider is not configured. Set AUTHORIZED_MEDIA_PROVIDER_URL in Railway variables.")
+
+    provider_headers = {}
+    if AUTHORIZED_MEDIA_PROVIDER_KEY:
+        provider_headers["X-API-Key"] = AUTHORIZED_MEDIA_PROVIDER_KEY
+
+    client = httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=True)
+    try:
+        request = client.build_request(
+            "GET", AUTHORIZED_MEDIA_PROVIDER_URL,
+            params={"url": url, "type": type},
+            headers=provider_headers,
+        )
+        upstream = await client.send(request, stream=True)
+        if upstream.status_code != 200:
+            detail = (await upstream.aread())[:300].decode("utf-8", errors="replace")
+            status = upstream.status_code
+            await upstream.aclose()
+            await client.aclose()
+            raise HTTPException(status_code=502, detail=f"Media provider returned HTTP {status}: {detail}")
+
+        content_type = (upstream.headers.get("content-type") or "application/octet-stream").lower()
+        if any(kind in content_type for kind in ("application/json", "text/", "text/html")):
+            detail = (await upstream.aread())[:300].decode("utf-8", errors="replace")
+            await upstream.aclose()
+            await client.aclose()
+            raise HTTPException(status_code=502, detail=f"Media provider did not return media bytes: {detail}")
+
+        response_headers = {"X-API-Key-Prefix": key_prefix}
+        if upstream.headers.get("content-length"):
+            response_headers["Content-Length"] = upstream.headers["content-length"]
+        if upstream.headers.get("content-disposition"):
+            response_headers["Content-Disposition"] = upstream.headers["content-disposition"]
+
+        async def stream_provider_response():
+            try:
+                async for chunk in upstream.aiter_bytes(chunk_size=65536):
+                    yield chunk
+            finally:
+                await upstream.aclose()
+                await client.aclose()
+
+        return StreamingResponse(stream_provider_response(), media_type=content_type, headers=response_headers)
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"Media provider connection failed: {type(exc).__name__}")
+    except Exception:
+        await client.aclose()
+        raise
