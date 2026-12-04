@@ -89,6 +89,11 @@ def require_api_key(x_api_key: Optional[str] = Header(default=None)):
     return row["key_prefix"]
 
 
+def telegram_url(value: str) -> str:
+    value = value.strip()
+    return "https://t.me/" + value[1:] if value.startswith("@") else value
+
+
 def page_shell(title: str, body: str) -> str:
     return """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -142,7 +147,7 @@ def owner_panel(_: str = Depends(require_owner)):
     owner_id = escape(OWNER_ID)
     support = escape(SUPPORT_GROUP, quote=True)
     group = escape(GROUP_LINK, quote=True)
-    channel = escape(CHANNEL_LINK, quote=True)
+    channel = escape(telegram_url(CHANNEL_LINK), quote=True)
     body = """<div class="wrap"><header class="top"><a class="brand" href="/"><div class="logo">♫</div><div><strong>SMART MUSIC API</strong><small>Control center / Owner dashboard</small></div></a><span class="pill">● OWNER ACCESS</span></header>
 <section class="hero"><div class="eyebrow">Private control center</div><h1>Welcome back, """ + owner + """</h1><p>Manage your API keys, monitor usage and access your Telegram support links from one place.</p></section>
 <div class="grid"><div class="stat"><span>Total API keys</span><strong>""" + str(total_keys) + """</strong></div><div class="stat"><span>Active keys</span><strong style="color:#4ade80">""" + str(active_keys) + """</strong></div><div class="stat"><span>Total requests</span><strong>""" + str(total_requests) + """</strong></div></div>
@@ -150,9 +155,9 @@ def owner_panel(_: str = Depends(require_owner)):
 <section class="section"><div class="section-head"><h2>API key management</h2><span style="color:#a6a0bd;font-size:12px">""" + str(len(rows)) + """ records</span></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>Key prefix</th><th>Label</th><th>Status</th><th>Requests</th><th>Action</th></tr></thead><tbody>""" + table + """</tbody></table></div></section>
 <section class="section"><h2>Owner profile</h2><div class="card"><p><b>Owner</b> · """ + owner + """<br><b>Telegram numeric ID</b> · <code>""" + owner_id + """</code></p></div></section>
 <section class="section"><h2>Telegram links</h2><div class="links">
-<a class="link-card" href=" """ + support + """ " target="_blank" rel="noopener"><b>Support group ↗</b><span>""" + support + """</span></a>
-<a class="link-card" href=" """ + group + """ " target="_blank" rel="noopener"><b>Community ↗</b><span>""" + group + """</span></a>
-<a class="link-card" href=" """ + channel + """ " target="_blank" rel="noopener"><b>Updates channel ↗</b><span>""" + channel + """</span></a>
+<a class="link-card" href=""" + support + """ target="_blank" rel="noopener"><b>Support group ↗</b><span>""" + support + """</span></a>
+<a class="link-card" href=""" + group + """ target="_blank" rel="noopener"><b>Community ↗</b><span>""" + group + """</span></a>
+<a class="link-card" href=""" + channel + """ target="_blank" rel="noopener"><b>Updates channel ↗</b><span>""" + channel + """</span></a>
 </div></section>
 <section class="section"><h2>Developer resources</h2><div class="card"><p><a href="/docs">API documentation ↗</a> &nbsp;·&nbsp; <a href="/api/v1/health">Health check ↗</a> &nbsp;·&nbsp; <a href="/">Public homepage ↗</a></p></div></section>
 <div class="footer">SMART MUSIC API · Owner dashboard · Keep your credentials private</div></div>"""
