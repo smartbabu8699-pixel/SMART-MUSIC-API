@@ -6,7 +6,7 @@ import secrets
 import shutil
 import sqlite3
 import tempfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -28,11 +28,19 @@ OWNER_USERNAME = os.getenv("OWNER_USERNAME", "").strip()
 OWNER_PASSWORD = os.getenv("OWNER_PASSWORD", "")
 security = HTTPBasic()
 
+@contextmanager
 def connect():
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=30000")
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def init_db():
     with connect() as conn:
