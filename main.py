@@ -90,14 +90,15 @@ def owner_panel(_: str = Depends(require_owner)):
     with db() as con:
         rows = con.execute("SELECT id,label,key_prefix,created_at,active,requests FROM api_keys ORDER BY id DESC").fetchall()
     table = "".join(
-        "<tr><td>{}</td><td><code>{}••••</code></td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
-            r["id"], escape(r["key_prefix"]), escape(r["label"]), "Active" if r["active"] else "Revoked", r["requests"]
-        ) for r in rows
-    ) or "<tr><td colspan='5'>No API keys yet</td></tr>"
+        ("<tr><td>{}</td><td><code>{}••••</code></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            r["id"], escape(r["key_prefix"]), escape(r["label"]), "Active" if r["active"] else "Revoked", r["requests"],
+            ("<form method='post' action='/owner/keys/{}/revoke'><button type='submit'>Revoke</button></form>".format(r["id"]) if r["active"] else "—")
+        )) for r in rows
+    ) or "<tr><td colspan='6'>No API keys yet</td></tr>"
     html = """<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>SMART Owner Panel</title>
     <style>body{font:15px Arial;background:#0b1020;color:#edf2ff;padding:24px}main{max-width:900px;margin:auto;background:#151d33;padding:24px;border-radius:16px}input,button{padding:12px;border-radius:8px;border:0;margin:5px}button{background:#38bdf8;cursor:pointer}table{width:100%;border-collapse:collapse;margin-top:20px}td,th{padding:10px;border-bottom:1px solid #34405c;text-align:left}code{color:#86efac}</style></head><body><main><h1>SMART MUSIC API — Owner</h1>
     <form method='post' action='/owner/keys'><input name='label' placeholder='Key label (e.g. Main Music Bot)' required><button type='submit'>Generate API Key</button></form>
-    <p>New keys are shown only once. Copy and store them safely.</p><table><tr><th>ID</th><th>Key prefix</th><th>Label</th><th>Status</th><th>Requests</th></tr>__ROWS__</table>
+    <p>New keys are shown only once. Copy and store them safely.</p><table><tr><th>ID</th><th>Key prefix</th><th>Label</th><th>Status</th><th>Requests</th><th>Action</th></tr>__ROWS__</table>
     <p><a href='/docs'>API docs</a></p></main></body></html>"""
     return HTMLResponse(html.replace("__ROWS__", table))
 
