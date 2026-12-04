@@ -297,7 +297,7 @@ def download_media(
         except HTTPException:
             raise
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Configured media provider failed: {type(exc).__name__}")
+            raise HTTPException(status_code=502, detail=f"Configured media provider failed: {exc.__class__.__name__}")
 
     temp_dir = tempfile.mkdtemp(prefix="smart-music-")
     output_template = os.path.join(temp_dir, "%(title).120s-%(id)s.%(ext)s")
@@ -348,4 +348,4 @@ def download_media(
         raise HTTPException(status_code=502, detail="YouTube could not provide this media. It may be unavailable or restricted.")
     except Exception as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        raise HTTPException(status_code=502, detail=f"Media download failed: {type(exc).__name__}")
+        raise HTTPException(status_code=502, detail=f"Media download failed: {exc.__class__.__name__}")
