@@ -217,17 +217,25 @@ def download_media(url: str = Query(min_length=3, max_length=2048),
         opts.update({"format": "bestaudio/best", "postprocessors": [
             {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]})
     else:
+        # Prefer compatible MP4/H.264 + M4A streams, then a ready-made MP4.
+        # Only use other codecs/containers as a last resort and convert them
+        # with the FFmpeg binary installed in the Railway Docker image.
+        # This avoids choosing AV1/WebM first when the Telegram worker expects MP4.
         opts.update({
-            # Prefer separate best video + audio streams; FFmpeg is installed in the Docker image.
-            # Fall back to a combined MP4, then any available combined format.
-            "format": "bestvideo*+bestaudio/best[ext=mp4]/best",
+            "format": (
+                "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/"
+                "best[ext=mp4]/"
+                "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+                "bestvideo*+bestaudio/best"
+            ),
             "merge_output_format": "mp4",
-            # Convert even a single-file WebM fallback to MP4; the bot expects MP4.
             "postprocessors": [{
                 "key": "FFmpegVideoConvertor",
                 "preferedformat": "mp4",
             }],
-            "noplaylist": True,
+            "postprocessor_args": {
+                "ffmpeg": ["-movflags", "+faststart"],
+            },
         })
     try:
         ydl_extract(opts, target)
