@@ -113,7 +113,7 @@ def ydl_extract(options, target):
     cookie_content = os.getenv("YOUTUBE_COOKIES", "").strip()
     if cookie_content:
         cookie_file = DATA_DIR / "youtube_cookies.txt"
-        cookie_file.write_text(cookie_content + "\\n", encoding="utf-8")
+        cookie_file.write_text(cookie_content + "\n", encoding="utf-8")
         try:
             os.chmod(cookie_file, 0o600)
         except OSError:
