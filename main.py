@@ -222,6 +222,11 @@ def download_media(url: str = Query(min_length=3, max_length=2048),
             # Fall back to a combined MP4, then any available combined format.
             "format": "bestvideo*+bestaudio/best[ext=mp4]/best",
             "merge_output_format": "mp4",
+            # Convert even a single-file WebM fallback to MP4; the bot expects MP4.
+            "postprocessors": [{
+                "key": "FFmpegVideoConvertor",
+                "preferedformat": "mp4",
+            }],
             "noplaylist": True,
         })
     try:
