@@ -108,27 +108,40 @@ def youtube_url(value: str) -> str:
     raise HTTPException(400, "Use a YouTube HTTPS URL or 11-character video ID.")
 
 def ydl_extract(options, target):
-    # Optional YouTube account cookies for Railway deployments.
-    # Set YOUTUBE_COOKIES to the complete Netscape-format cookies.txt content.
-    cookie_content = os.getenv("YOUTUBE_COOKIES", "").strip()
-    if cookie_content:
-        cookie_file = DATA_DIR / "youtube_cookies.txt"
-        cookie_file.write_text(cookie_content + "\n", encoding="utf-8")
+    """Extract YouTube media without account cookies.
+
+    YouTube increasingly blocks the default player client on datacenter IPs.
+    Try several public, unauthenticated player clients before returning a 502.
+    """
+    last_error = None
+    client_profiles = (["mweb"], ["ios"], ["android_vr"])
+    for clients in client_profiles:
+        attempt_options = dict(options)
+        extractor_args = dict(attempt_options.get("extractor_args") or {})
+        youtube_args = dict(extractor_args.get("youtube") or {})
+        youtube_args["player_client"] = clients
+        extractor_args["youtube"] = youtube_args
+        attempt_options["extractor_args"] = extractor_args
+        attempt_options.setdefault("extractor_retries", 2)
+        attempt_options.setdefault("retries", 2)
         try:
-            os.chmod(cookie_file, 0o600)
-        except OSError:
-            pass
-        options = dict(options)
-        options["cookiefile"] = str(cookie_file)
-    try:
-        with yt_dlp.YoutubeDL(options) as ydl:
-            return ydl.extract_info(target, download=bool(options.get("outtmpl")))
-    except yt_dlp.utils.DownloadError as exc:
-        raise HTTPException(502, "YouTube could not provide this media right now.") from exc
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(502, "Media provider temporarily unavailable.") from exc
+            with yt_dlp.YoutubeDL(attempt_options) as ydl:
+                return ydl.extract_info(target, download=bool(attempt_options.get("outtmpl")))
+        except yt_dlp.utils.DownloadError as exc:
+            last_error = exc
+            # A different public player client can succeed when one is challenged.
+            continue
+        except HTTPException:
+            raise
+        except Exception as exc:
+            last_error = exc
+            continue
+    if isinstance(last_error, yt_dlp.utils.DownloadError):
+        raise HTTPException(
+            502,
+            "YouTube rejected all unauthenticated player clients. This video may require sign-in or may be unavailable to server IPs."
+        ) from last_error
+    raise HTTPException(502, "YouTube media extraction failed with all unauthenticated player clients.") from last_error
 
 @app.get("/", response_class=HTMLResponse)
 def home():
