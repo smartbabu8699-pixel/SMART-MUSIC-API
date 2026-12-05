@@ -108,6 +108,18 @@ def youtube_url(value: str) -> str:
     raise HTTPException(400, "Use a YouTube HTTPS URL or 11-character video ID.")
 
 def ydl_extract(options, target):
+    # Optional YouTube account cookies for Railway deployments.
+    # Set YOUTUBE_COOKIES to the complete Netscape-format cookies.txt content.
+    cookie_content = os.getenv("YOUTUBE_COOKIES", "").strip()
+    if cookie_content:
+        cookie_file = DATA_DIR / "youtube_cookies.txt"
+        cookie_file.write_text(cookie_content + "\\n", encoding="utf-8")
+        try:
+            os.chmod(cookie_file, 0o600)
+        except OSError:
+            pass
+        options = dict(options)
+        options["cookiefile"] = str(cookie_file)
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             return ydl.extract_info(target, download=bool(options.get("outtmpl")))
