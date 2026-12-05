@@ -126,7 +126,8 @@ def home():
 <p><a href="/docs">API documentation</a> · <a href="/owner">Owner panel</a> · <a href="/health">Health check</a></p></main></body></html>""")
 
 @app.get("/health")
-@app.get("/api/v1/health")def health():
+@app.get("/api/v1/health")
+def health():
     try:
         with connect() as conn:
             conn.execute("SELECT 1").fetchone()
