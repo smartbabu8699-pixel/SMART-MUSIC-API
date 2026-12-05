@@ -1,5 +1,6 @@
 import hashlib
 import html
+import logging
 import os
 import re
 import secrets
@@ -15,6 +16,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from starlette.background import BackgroundTask
+
+logger = logging.getLogger("uvicorn.error")
 
 APP_NAME = "SMART MUSIC API"
 VERSION = "3.0.0"
@@ -108,13 +111,22 @@ def youtube_url(value: str) -> str:
     raise HTTPException(400, "Use a YouTube HTTPS URL or 11-character video ID.")
 
 def ydl_extract(options, target):
-    """Extract YouTube media without account cookies.
+    """Extract YouTube media using public player clients only (no account cookies).
 
-    YouTube increasingly blocks the default player client on datacenter IPs.
-    Try several public, unauthenticated player clients before returning a 502.
+    The API server may be running on a datacenter IP, where some YouTube
+    player clients are challenged. Try several supported clients and retain
+    the last extractor error in Railway logs for diagnosis.
     """
     last_error = None
-    client_profiles = (["mweb"], ["ios"], ["android_vr"])
+    client_profiles = (
+        ["android_vr"],
+        ["ios"],
+        ["web_safari"],
+        ["mweb"],
+        ["tv"],
+        ["android"],
+        ["web"],
+    )
     for clients in client_profiles:
         attempt_options = dict(options)
         extractor_args = dict(attempt_options.get("extractor_args") or {})
@@ -122,26 +134,37 @@ def ydl_extract(options, target):
         youtube_args["player_client"] = clients
         extractor_args["youtube"] = youtube_args
         attempt_options["extractor_args"] = extractor_args
-        attempt_options.setdefault("extractor_retries", 2)
-        attempt_options.setdefault("retries", 2)
+        attempt_options.setdefault("extractor_retries", 3)
+        attempt_options.setdefault("retries", 3)
+        attempt_options.setdefault("fragment_retries", 3)
+        attempt_options.setdefault("socket_timeout", 25)
         try:
             with yt_dlp.YoutubeDL(attempt_options) as ydl:
-                return ydl.extract_info(target, download=bool(attempt_options.get("outtmpl")))
-        except yt_dlp.utils.DownloadError as exc:
-            last_error = exc
-            # A different public player client can succeed when one is challenged.
-            continue
-        except HTTPException:
-            raise
+                result = ydl.extract_info(
+                    target,
+                    download=bool(attempt_options.get("outtmpl"))
+                )
+                if result:
+                    logger.info("YouTube extraction succeeded with player_client=%s", clients[0])
+                    return result
+                last_error = RuntimeError(
+                    "yt-dlp returned no media information for player_client=" + clients[0]
+                )
         except Exception as exc:
             last_error = exc
+            logger.warning(
+                "YouTube extraction failed with player_client=%s: %s",
+                clients[0], str(exc)[:500]
+            )
             continue
-    if isinstance(last_error, yt_dlp.utils.DownloadError):
-        raise HTTPException(
-            502,
-            "YouTube rejected all unauthenticated player clients. This video may require sign-in or may be unavailable to server IPs."
-        ) from last_error
-    raise HTTPException(502, "YouTube media extraction failed with all unauthenticated player clients.") from last_error
+
+    logger.error("All unauthenticated YouTube player clients failed for target=%s", target)
+    if last_error:
+        logger.exception("Last YouTube extraction error", exc_info=last_error)
+    raise HTTPException(
+        502,
+        "YouTube rejected all unauthenticated player clients. The video may require sign-in, a PO token, or may be blocked for this server IP."
+    ) from last_error
 
 @app.get("/", response_class=HTMLResponse)
 def home():
