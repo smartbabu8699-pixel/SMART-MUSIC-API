@@ -231,9 +231,15 @@ def download_media(url: str = Query(min_length=3, max_length=2048),
         })
     try:
         ydl_extract(opts, target)
-        candidates = [p for p in Path(temp_dir).iterdir() if p.is_file() and not p.name.endswith((".part", ".ytdl"))]
+        # Return only the container promised by this endpoint. Never label a
+        # WebM/partial/sidecar file as MP3 or MP4 for the Telegram bot.
+        expected_ext = ".mp3" if type == "audio" else ".mp4"
+        candidates = [
+            p for p in Path(temp_dir).iterdir()
+            if p.is_file() and p.suffix.lower() == expected_ext and p.stat().st_size >= 1024
+        ]
         if not candidates:
-            raise HTTPException(502, "Download finished without an output file.")
+            raise HTTPException(502, f"Download did not produce a valid {expected_ext} media file.")
         output = max(candidates, key=lambda p: p.stat().st_size)
         return FileResponse(str(output), filename=output.name,
                             background=BackgroundTask(shutil.rmtree, temp_dir, ignore_errors=True))
