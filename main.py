@@ -216,7 +216,13 @@ def download_media(url: str = Query(min_length=3, max_length=2048),
         opts.update({"format": "bestaudio/best", "postprocessors": [
             {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]})
     else:
-        opts.update({"format": "best[ext=mp4]/best", "merge_output_format": "mp4"})
+        opts.update({
+            # Prefer separate best video + audio streams; FFmpeg is installed in the Docker image.
+            # Fall back to a combined MP4, then any available combined format.
+            "format": "bestvideo*+bestaudio/best[ext=mp4]/best",
+            "merge_output_format": "mp4",
+            "noplaylist": True,
+        })
     try:
         ydl_extract(opts, target)
         candidates = [p for p in Path(temp_dir).iterdir() if p.is_file() and not p.name.endswith((".part", ".ytdl"))]
